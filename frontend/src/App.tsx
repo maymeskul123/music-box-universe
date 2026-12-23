@@ -550,6 +550,7 @@ function GiftCreator({ onBack }: { onBack: () => void }) {
   const [music, setMusic] = useState<File | null>(null)
   const [audioUrl, setAudioUrl] = useState("")
   const [saved, setSaved] = useState(false)
+  const [publicGiftUrl, setPublicGiftUrl] = useState("")
   const [saving, setSaving] = useState(false)
 
   const selectedMood = moods.find(item => item.id === mood)!
@@ -633,6 +634,7 @@ function GiftCreator({ onBack }: { onBack: () => void }) {
         JSON.stringify([gift, ...existing])
       )
 
+      setPublicGiftUrl(`${window.location.origin}/gift/${encodeURIComponent(result.token)}`)
       setSaved(true)
     } catch (error) {
       console.error("Не удалось создать подарок:", error)
@@ -791,8 +793,24 @@ function GiftCreator({ onBack }: { onBack: () => void }) {
 
           {saved && (
             <div className="saved-message">
-              ✧ Подарок сохранён в этом браузере!
-              <span>Пока это локальная версия — публичная ссылка появится после подключения сервера.</span>
+              ✧ Подарок сохранён в облаке!
+              <span>Поделись этой ссылкой:</span>
+              <a href={publicGiftUrl} target="_blank" rel="noopener noreferrer">
+                {publicGiftUrl}
+              </a>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(publicGiftUrl)
+                    alert("Публичная ссылка скопирована!")
+                  } catch {
+                    window.prompt("Скопируй ссылку на подарок:", publicGiftUrl)
+                  }
+                }}
+              >
+                КОПИРОВАТЬ ССЫЛКУ
+              </button>
             </div>
           )}
         </section>
