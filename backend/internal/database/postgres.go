@@ -13,7 +13,7 @@ import (
 )
 
 func Connect(cfg config.Config) (*sql.DB, error) {
-	connConfig, err := pgx.ParseConfig("")
+	connConfig, err := pgx.ParseConfig("sslmode=" + cfg.DBSSLMode)
 	if err != nil {
 		return nil, fmt.Errorf("parse database config: %w", err)
 	}
@@ -23,7 +23,6 @@ func Connect(cfg config.Config) (*sql.DB, error) {
 	connConfig.Database = cfg.DBName
 	connConfig.User = cfg.DBUser
 	connConfig.Password = cfg.DBPassword
-	connConfig.TLSConfig = nil
 
 	db := stdlib.OpenDB(*connConfig)
 

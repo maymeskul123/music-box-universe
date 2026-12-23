@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/maymeskul123/music-box-universe/backend/internal/config"
 	"github.com/maymeskul123/music-box-universe/backend/internal/database"
 	"github.com/maymeskul123/music-box-universe/backend/internal/handlers"
+	"github.com/maymeskul123/music-box-universe/backend/internal/storage"
 )
 
 type HealthResponse struct {
@@ -34,6 +36,20 @@ func main() {
 		log.Fatal(err)
 	}
 
+	b2Store, err := storage.New(
+		cfg.B2Endpoint,
+		cfg.B2Region,
+		cfg.B2Bucket,
+		cfg.B2KeyID,
+		cfg.B2ApplicationKey,
+	)
+	if err != nil {
+		log.Fatalf("B2 initialization failed: %v", err)
+	}
+	_ = b2Store
+
+	log.Println("Backblaze B2 storage client initialized")
+
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -56,16 +72,23 @@ func main() {
 		writeHealth(w, http.StatusOK, response)
 	})
 
-	giftHandler := handlers.NewGiftHandler(db, cfg.DevUserID)
+	giftHandler := handlers.NewGiftHandler(db, cfg.DevUserID, b2Store)
 	giftHandler.Register(mux)
 
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+
+	addr := "0.0.0.0:" + port
+
 	server := &http.Server{
-		Addr:              "127.0.0.1:8080",
+		Addr:              addr,
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	log.Println("Music Box API starting on http://127.0.0.1:8080")
+	log.Printf("Music Box API starting on %s", addr)
 
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)

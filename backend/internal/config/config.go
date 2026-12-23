@@ -6,22 +6,34 @@ import (
 )
 
 type Config struct {
-	DBHost     string
-	DBPort     string
-	DBName     string
-	DBUser     string
-	DBPassword string
-	DevUserID  string
+	DBHost           string
+	DBPort           string
+	DBName           string
+	DBUser           string
+	DBPassword       string
+	DevUserID        string
+	B2Endpoint       string
+	B2Region         string
+	B2Bucket         string
+	B2KeyID          string
+	B2ApplicationKey string
+	DBSSLMode        string
 }
 
 func Load() (Config, error) {
 	cfg := Config{
-		DBHost:     getEnv("DB_HOST", "localhost"),
-		DBPort:     getEnv("DB_PORT", "5432"),
-		DBName:     os.Getenv("POSTGRES_DB"),
-		DBUser:     os.Getenv("POSTGRES_USER"),
-		DBPassword: os.Getenv("POSTGRES_PASSWORD"),
-		DevUserID:  os.Getenv("DEV_USER_ID"),
+		DBHost:           getEnv("DB_HOST", "localhost"),
+		DBPort:           getEnv("DB_PORT", "5432"),
+		DBName:           os.Getenv("POSTGRES_DB"),
+		DBUser:           os.Getenv("POSTGRES_USER"),
+		DBPassword:       os.Getenv("POSTGRES_PASSWORD"),
+		DevUserID:        os.Getenv("DEV_USER_ID"),
+		B2Endpoint:       os.Getenv("B2_ENDPOINT"),
+		B2Region:         os.Getenv("B2_REGION"),
+		B2Bucket:         os.Getenv("B2_BUCKET"),
+		B2KeyID:          os.Getenv("B2_KEY_ID"),
+		B2ApplicationKey: os.Getenv("B2_APPLICATION_KEY"),
+		DBSSLMode:        getEnv("DB_SSLMODE", "disable"),
 	}
 
 	if cfg.DBName == "" || cfg.DBUser == "" || cfg.DBPassword == "" {
@@ -30,6 +42,12 @@ func Load() (Config, error) {
 
 	if cfg.DevUserID == "" {
 		return Config{}, fmt.Errorf("DEV_USER_ID is required for local development")
+	}
+
+	if cfg.B2Endpoint == "" || cfg.B2Region == "" ||
+		cfg.B2Bucket == "" || cfg.B2KeyID == "" ||
+		cfg.B2ApplicationKey == "" {
+		return Config{}, fmt.Errorf("Backblaze B2 environment variables are required")
 	}
 
 	return cfg, nil
