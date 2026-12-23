@@ -1,0 +1,1237 @@
+import { useEffect, useRef, useState } from 'react'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import {
+  PointerLockControls,
+  Environment,
+  ContactShadows,
+  Float,
+  Html
+} from '@react-three/drei'
+import * as THREE from 'three'
+import './App.css'
+
+// ========================================
+// PLAYER CONTROLS
+// ========================================
+
+type TouchMoveInput = { x: number; y: number }
+type TouchLookInput = { x: number; y: number }
+
+function PlayerControls({
+  touchMove,
+  touchLook,
+  isMobile
+}: {
+  touchMove: { current: TouchMoveInput }
+  touchLook: { current: TouchLookInput }
+  isMobile: boolean
+}) {
+  const { camera } = useThree()
+  const keys = useRef<Record<string, boolean>>({})
+  const direction = useRef(new THREE.Vector3())
+  const forward = useRef(new THREE.Vector3())
+  const right = useRef(new THREE.Vector3())
+
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      keys.current[e.code] = true
+    }
+
+    const up = (e: KeyboardEvent) => {
+      keys.current[e.code] = false
+    }
+
+    const clear = () => {
+      keys.current = {}
+    }
+
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    window.addEventListener('blur', clear)
+
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', clear)
+    }
+  }, [])
+
+  useFrame((_, delta) => {
+    const speed =
+      keys.current['ShiftLeft'] || keys.current['ShiftRight'] ? 8 : 4
+
+    forward.current.set(0, 0, -1)
+    forward.current.applyQuaternion(camera.quaternion)
+    forward.current.y = 0
+    forward.current.normalize()
+
+    right.current.set(1, 0, 0)
+    right.current.applyQuaternion(camera.quaternion)
+    right.current.y = 0
+    right.current.normalize()
+
+    if (isMobile) {
+      camera.rotation.order = 'YXZ'
+      camera.rotation.y -= touchLook.current.x * 0.004
+      camera.rotation.x -= touchLook.current.y * 0.004
+      camera.rotation.x = THREE.MathUtils.clamp(
+        camera.rotation.x, -1.2, 1.2
+      )
+      touchLook.current.x = 0
+      touchLook.current.y = 0
+    }
+
+    direction.current.set(0, 0, 0)
+
+    if (keys.current['KeyW']) direction.current.add(forward.current)
+    if (keys.current['KeyS']) direction.current.sub(forward.current)
+    if (keys.current['KeyD']) direction.current.add(right.current)
+    if (keys.current['KeyA']) direction.current.sub(right.current)
+
+    if (isMobile) {
+      direction.current.addScaledVector(forward.current, -touchMove.current.y)
+      direction.current.addScaledVector(right.current, touchMove.current.x)
+    }
+
+    if (direction.current.lengthSq() > 0) {
+      direction.current.normalize()
+      camera.position.addScaledVector(
+        direction.current,
+        speed * Math.min(delta, 0.05)
+      )
+    }
+
+    camera.position.y = 1.7
+    camera.position.x = THREE.MathUtils.clamp(camera.position.x, -6, 6)
+    camera.position.z = THREE.MathUtils.clamp(camera.position.z, -4, 4)
+  })
+
+  return null
+}
+
+function MobileControls({
+  touchMove,
+  touchLook
+}: {
+  touchMove: { current: TouchMoveInput }
+  touchLook: { current: TouchLookInput }
+}) {
+  const [stick, setStick] = useState({ x: 0, y: 0 })
+  const lookPointer = useRef<number | null>(null)
+  const lastLook = useRef({ x: 0, y: 0 })
+
+  const moveStick = (event: React.PointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    const dx = event.clientX - rect.left - rect.width / 2
+    const dy = event.clientY - rect.top - rect.height / 2
+    const distance = Math.hypot(dx, dy)
+    const scale = distance > 42 ? 42 / distance : 1
+    const x = dx * scale
+    const y = dy * scale
+
+    setStick({ x, y })
+    touchMove.current.x = x / 42
+    touchMove.current.y = y / 42
+  }
+
+  const resetStick = () => {
+    setStick({ x: 0, y: 0 })
+    touchMove.current.x = 0
+    touchMove.current.y = 0
+  }
+
+  return (
+    <div className="mobile-controls">
+      <div
+        className="mobile-look-zone"
+        onPointerDown={event => {
+          lookPointer.current = event.pointerId
+          lastLook.current = { x: event.clientX, y: event.clientY }
+          event.currentTarget.setPointerCapture(event.pointerId)
+        }}
+        onPointerMove={event => {
+          if (lookPointer.current !== event.pointerId) return
+
+          touchLook.current.x += event.clientX - lastLook.current.x
+          touchLook.current.y += event.clientY - lastLook.current.y
+          lastLook.current = { x: event.clientX, y: event.clientY }
+        }}
+        onPointerUp={() => { lookPointer.current = null }}
+        onPointerCancel={() => { lookPointer.current = null }}
+      />
+
+      <div
+        className="mobile-joystick"
+        onPointerDown={event => {
+          event.currentTarget.setPointerCapture(event.pointerId)
+          moveStick(event)
+        }}
+        onPointerMove={event => {
+          if (event.buttons !== 0) moveStick(event)
+        }}
+        onPointerUp={resetStick}
+        onPointerCancel={resetStick}
+      >
+        <div
+          className="mobile-joystick-knob"
+          style={{
+            transform: `translate(${stick.x}px, ${stick.y}px)`
+          }}
+        />
+      </div>
+    </div>
+  )
+}
+
+// Все зарегистрированные шкатулки
+const boxRegistry = new Map<number, THREE.Group>()
+
+// Выбор шкатулки центральным лучом камеры
+function BoxInteraction({
+  setSelectedBox
+}: {
+  setSelectedBox: (id: number | null) => void
+}) {
+  const { camera } = useThree()
+  const raycaster = useRef(new THREE.Raycaster())
+  const center = useRef(new THREE.Vector2(0, 0))
+  const currentSelection = useRef<number | null>(null)
+
+  useFrame(() => {
+    raycaster.current.setFromCamera(center.current, camera)
+
+    let closestId: number | null = null
+    let closestDistance = 4.5
+
+    for (const [id, box] of boxRegistry.entries()) {
+      if (!box) continue
+
+      const hits = raycaster.current.intersectObject(box, true)
+      const hit = hits[0]
+
+      if (hit && hit.distance < closestDistance) {
+        closestDistance = hit.distance
+        closestId = id
+      }
+    }
+
+    if (closestId !== currentSelection.current) {
+      currentSelection.current = closestId
+      setSelectedBox(closestId)
+    }
+  })
+
+  return null
+}
+
+// ========================================
+// INTERACTIVE MUSIC BOX
+// ========================================
+
+function MusicBox({
+  position,
+  number,
+  selected,
+  opened
+}: {
+  position: [number, number, number]
+  number: number
+  selected: boolean
+  opened: boolean
+}) {
+
+  const boxRef = useRef<THREE.Group>(null!)
+  const lidRef = useRef<THREE.Group>(null!)
+  const crystalRef = useRef<THREE.Mesh>(null!)
+  const materialRef = useRef<THREE.MeshStandardMaterial>(null!)
+
+  // Регистрируем объект в общей системе взаимодействия
+  useEffect(() => {
+    boxRegistry.set(number, boxRef.current)
+
+    return () => {
+      boxRegistry.delete(number)
+    }
+  }, [number])
+
+  // Анимация крышки и кристалла
+  useFrame((_, delta) => {
+    if (!boxRef.current) return
+
+    if (lidRef.current) {
+      const target = opened ? -1.75 : 0
+
+      lidRef.current.rotation.x = THREE.MathUtils.damp(
+        lidRef.current.rotation.x,
+        target,
+        7,
+        delta
+      )
+    }
+
+    if (materialRef.current) {
+      materialRef.current.emissiveIntensity = selected ? 0.7 : 0.15
+    }
+
+    if (crystalRef.current) {
+      crystalRef.current.rotation.y += delta
+    }
+  })
+
+  return (
+    <group ref={boxRef} position={position}>
+
+      {/* Основной корпус */}
+      <mesh position={[0, 0.35, 0]} castShadow>
+        <boxGeometry args={[1.15, 0.7, 0.85]} />
+        <meshStandardMaterial
+          ref={materialRef}
+          color="#542b19"
+          roughness={0.27}
+          metalness={0.25}
+          emissive="#b87926"
+          emissiveIntensity={0.15}
+        />
+      </mesh>
+
+      {/* Золотое основание */}
+      <mesh position={[0, 0.08, 0]}>
+        <boxGeometry args={[1.2, 0.09, 0.9]} />
+        <meshStandardMaterial
+          color="#c28b37"
+          metalness={0.85}
+          roughness={0.22}
+        />
+      </mesh>
+
+      {/* Декоративные углы */}
+      {[-0.53, 0.53].map(x =>
+        [-0.38, 0.38].map(z => (
+          <mesh key={`${x}-${z}`} position={[x, 0.38, z]}>
+            <sphereGeometry args={[0.065, 16, 16]} />
+            <meshStandardMaterial
+              color="#edc16b"
+              metalness={0.9}
+              roughness={0.2}
+            />
+          </mesh>
+        ))
+      )}
+
+      {/* Крышка с вращением на петлях */}
+      <group ref={lidRef} position={[0, 0.7, -0.4]}>
+
+        <mesh position={[0, 0.12, 0.4]} castShadow>
+          <boxGeometry args={[1.17, 0.18, 0.85]} />
+          <meshStandardMaterial
+            color="#754321"
+            metalness={0.35}
+            roughness={0.25}
+          />
+        </mesh>
+
+        {/* Золотая окантовка */}
+        <mesh position={[0, 0.22, 0.4]}>
+          <boxGeometry args={[1.08, 0.035, 0.76]} />
+          <meshStandardMaterial
+            color="#e8b85c"
+            metalness={0.9}
+            roughness={0.2}
+          />
+        </mesh>
+
+        {/* Центральный орнамент */}
+        <mesh position={[0, 0.25, 0.4]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.2, 0.025, 12, 32]} />
+          <meshStandardMaterial
+            color="#f5d18a"
+            metalness={0.9}
+          />
+        </mesh>
+      </group>
+
+      {/* Внутреннее свечение */}
+      {opened && (
+        <>
+          <pointLight
+            position={[0, 1.1, 0]}
+            color="#ffbd55"
+            intensity={12}
+            distance={3}
+          />
+
+          <Float speed={2} floatIntensity={0.25}>
+            <mesh ref={crystalRef} position={[0, 1.05, 0]}>
+              <octahedronGeometry args={[0.18, 1]} />
+              <meshStandardMaterial
+                color="#ffe8a6"
+                emissive="#ffae32"
+                emissiveIntensity={3}
+                metalness={0.8}
+                roughness={0.15}
+              />
+            </mesh>
+          </Float>
+        </>
+      )}
+
+      {/* Подсказка взаимодействия — только на ПК */}
+      {selected && !window.matchMedia('(pointer: coarse)').matches && (
+        <Html position={[0, 1.5, 0]} center distanceFactor={7}>
+          <div style={{
+            background: 'rgba(20, 15, 10, 0.9)',
+            border: '1px solid #d9ad60',
+            borderRadius: '8px',
+            padding: '9px 15px',
+            color: '#ffe0a0',
+            whiteSpace: 'nowrap',
+            fontFamily: 'Georgia, serif',
+            fontSize: '13px',
+            pointerEvents: 'none'
+          }}>
+            [ E ] {opened ? 'Закрыть шкатулку' : 'Открыть шкатулку'}
+            <div style={{
+              fontSize: '10px',
+              textAlign: 'center',
+              opacity: 0.7,
+              marginTop: '4px'
+            }}>
+              MUSIC BOX #{String(number).padStart(3, '0')}
+            </div>
+          </div>
+        </Html>
+      )}
+
+    </group>
+  )
+}
+
+// ========================================
+// ROOM
+// ========================================
+
+function Room({
+  selectedBox,
+  openedBox
+}: {
+  selectedBox: number | null
+  openedBox: number | null
+}) {
+  return (
+    <>
+      <color attach="background" args={['#111522']} />
+
+      <ambientLight intensity={0.55} />
+
+      <pointLight
+        position={[0, 5, 1]}
+        intensity={100}
+        color="#ffcc88"
+      />
+
+      <directionalLight
+        position={[-4, 7, 4]}
+        intensity={2}
+        castShadow
+      />
+
+      {/* Пол */}
+      <mesh
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[0, -0.05, 0]}
+        receiveShadow
+      >
+        <planeGeometry args={[30, 30]} />
+        <meshStandardMaterial
+          color="#292631"
+          roughness={0.3}
+        />
+      </mesh>
+
+      {/* Задняя стена */}
+      <mesh position={[0, 3, -5]}>
+        <boxGeometry args={[14, 6, 0.3]} />
+        <meshStandardMaterial color="#252333" />
+      </mesh>
+
+      {/* Боковые стены */}
+      {[-7, 7].map(x => (
+        <mesh key={x} position={[x, 3, 0]}>
+          <boxGeometry args={[0.3, 6, 10]} />
+          <meshStandardMaterial color="#332b35" />
+        </mesh>
+      ))}
+
+      {/* Полки и шкатулки */}
+      {[-3.5, 0, 3.5].map((x, i) => (
+        <group key={x} position={[x, 0, -3.8]}>
+
+          <mesh position={[0, 1.5, 0]} castShadow>
+            <boxGeometry args={[2.8, 0.15, 0.8]} />
+            <meshStandardMaterial color="#75472e" />
+          </mesh>
+
+          <mesh position={[0, 2.8, 0]} castShadow>
+            <boxGeometry args={[2.8, 0.15, 0.8]} />
+            <meshStandardMaterial color="#75472e" />
+          </mesh>
+
+          <MusicBox
+            position={[-0.7, 0.9, 0]}
+            number={i * 4 + 1}
+            selected={selectedBox === i * 4 + 1}
+            opened={openedBox === i * 4 + 1}
+          />
+
+          <MusicBox
+            position={[0.7, 0.9, 0]}
+            number={i * 4 + 2}
+            selected={selectedBox === i * 4 + 2}
+            opened={openedBox === i * 4 + 2}
+          />
+
+          <MusicBox
+            position={[-0.7, 2.1, 0]}
+            number={i * 4 + 3}
+            selected={selectedBox === i * 4 + 3}
+            opened={openedBox === i * 4 + 3}
+          />
+
+          <MusicBox
+            position={[0.7, 2.1, 0]}
+            number={i * 4 + 4}
+            selected={selectedBox === i * 4 + 4}
+            opened={openedBox === i * 4 + 4}
+          />
+
+        </group>
+      ))}
+
+      <ContactShadows
+        position={[0, 0, 0]}
+        opacity={0.4}
+        scale={15}
+        blur={2}
+      />
+
+      <Environment preset="sunset" />
+    </>
+  )
+}
+
+
+// ========================================
+// GIFT CREATOR
+// ========================================
+
+type Mood = "love" | "nostalgia" | "dream" | "joy"
+type BoxStyle = "classic" | "royal" | "crystal"
+
+const moods: { id: Mood; name: string; symbol: string; description: string }[] = [
+  { id: "love", name: "Любовь", symbol: "♡", description: "Тепло, нежность и близость" },
+  { id: "nostalgia", name: "Ностальгия", symbol: "✧", description: "Воспоминания, которые живут в сердце" },
+  { id: "dream", name: "Мечтательность", symbol: "☾", description: "Мир грёз и бесконечных возможностей" },
+  { id: "joy", name: "Радость", symbol: "❀", description: "Свет, улыбки и счастливые мгновения" }
+]
+
+const boxStyles: { id: BoxStyle; name: string; description: string }[] = [
+  { id: "classic", name: "Classic", description: "Тёплое дерево и золото" },
+  { id: "royal", name: "Royal", description: "Королевский бордовый оттенок" },
+  { id: "crystal", name: "Crystal", description: "Хрустальное сияние" }
+]
+
+function GiftCreator({ onBack }: { onBack: () => void }) {
+  const [mood, setMood] = useState<Mood>("love")
+  const [style, setStyle] = useState<BoxStyle>("classic")
+  const [recipient, setRecipient] = useState("")
+  const [message, setMessage] = useState("")
+  const [music, setMusic] = useState<File | null>(null)
+  const [audioUrl, setAudioUrl] = useState("")
+  const [saved, setSaved] = useState(false)
+
+  const selectedMood = moods.find(item => item.id === mood)!
+  const selectedStyle = boxStyles.find(item => item.id === style)!
+
+  useEffect(() => {
+    if (!music) {
+      setAudioUrl("")
+      return
+    }
+
+    const url = URL.createObjectURL(music)
+    setAudioUrl(url)
+
+    return () => URL.revokeObjectURL(url)
+  }, [music])
+
+  const createGift = async () => {
+    const gift = {
+      id: crypto.randomUUID(),
+      recipient: recipient.trim(),
+      message: message.trim(),
+      mood,
+      style,
+      musicName: music?.name ?? "",
+      createdAt: new Date().toISOString()
+    }
+
+    try {
+      if (music) {
+        await saveGiftAudio(gift.id, music)
+      }
+
+      const existing = JSON.parse(
+        localStorage.getItem("music-box-gifts") || "[]"
+      )
+
+      localStorage.setItem(
+        "music-box-gifts",
+        JSON.stringify([gift, ...existing])
+      )
+
+      setSaved(true)
+    } catch {
+      alert("Не удалось сохранить подарок в браузере.")
+    }
+  }
+
+  return (
+    <main className="creator">
+      <header className="creator-header">
+        <button className="back-button" onClick={onBack}>
+          ← Universe
+        </button>
+
+        <div className="creator-brand">
+          <div className="creator-logo">✧ MUSIC BOX UNIVERSE</div>
+          <div className="creator-tagline">WE DON'T GIVE MUSIC. WE GIVE FEELINGS.</div>
+        </div>
+
+        <div className="creator-step">GIFT CREATOR · 01</div>
+      </header>
+
+      <div className="creator-layout">
+        <section className="creator-form">
+          <div className="section-intro">
+            <div className="eyebrow">CREATE SOMETHING SPECIAL</div>
+            <h1>Создай подарок,<br /><span>который почувствуют</span></h1>
+            <p>Каждая шкатулка — это маленькая вселенная эмоций, созданная для одного человека.</p>
+          </div>
+
+          <section className="form-section">
+            <div className="section-heading">
+              <span className="step-number">01</span>
+              <div>
+                <h2>Выбери настроение</h2>
+                <p>Какое чувство ты хочешь подарить?</p>
+              </div>
+            </div>
+
+            <div className="mood-grid">
+              {moods.map(item => (
+                <button
+                  key={item.id}
+                  className={`mood-option ${mood === item.id ? "chosen" : ""}`}
+                  onClick={() => { setMood(item.id); setSaved(false) }}
+                >
+                  <span className="mood-symbol">{item.symbol}</span>
+                  <span className="mood-name">{item.name}</span>
+                  <span className="mood-description">{item.description}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="form-section">
+            <div className="section-heading">
+              <span className="step-number">02</span>
+              <div>
+                <h2>Внешний вид</h2>
+                <p>Выбери характер своей шкатулки.</p>
+              </div>
+            </div>
+
+            <div className="style-options">
+              {boxStyles.map(item => (
+                <button
+                  key={item.id}
+                  className={`style-option ${item.id} ${style === item.id ? "chosen" : ""}`}
+                  onClick={() => { setStyle(item.id); setSaved(false) }}
+                >
+                  <span className="style-preview">
+                    <span>✧</span>
+                  </span>
+                  <span className="style-name">{item.name}</span>
+                  <span className="style-description">{item.description}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="form-section">
+            <div className="section-heading">
+              <span className="step-number">03</span>
+              <div>
+                <h2>Для кого этот подарок?</h2>
+                <p>Пусть он будет по-настоящему личным.</p>
+              </div>
+            </div>
+
+            <label className="field-label" htmlFor="recipient">ИМЯ ПОЛУЧАТЕЛЯ</label>
+            <input
+              id="recipient"
+              className="creator-input"
+              value={recipient}
+              onChange={e => { setRecipient(e.target.value); setSaved(false) }}
+              placeholder="Кому ты хочешь подарить эмоции?"
+              maxLength={60}
+            />
+
+            <label className="field-label" htmlFor="gift-message">ЛИЧНОЕ ПОСЛАНИЕ</label>
+            <textarea
+              id="gift-message"
+              className="creator-textarea"
+              value={message}
+              onChange={e => { setMessage(e.target.value); setSaved(false) }}
+              placeholder="Напиши несколько слов, которые хочется сохранить..."
+              maxLength={500}
+              rows={5}
+            />
+            <div className="character-count">{message.length} / 500</div>
+          </section>
+
+          <section className="form-section">
+            <div className="section-heading">
+              <span className="step-number">04</span>
+              <div>
+                <h2>Добавь музыку</h2>
+                <p>Мелодия, которая станет частью воспоминания.</p>
+              </div>
+            </div>
+
+            <label className="music-upload">
+              <span className="upload-symbol">♫</span>
+              <span className="upload-title">
+                {music ? music.name : "Выбрать аудиофайл"}
+              </span>
+              <span className="upload-description">MP3, WAV, OGG и другие поддерживаемые браузером форматы</span>
+              <input
+                type="file"
+                accept="audio/*"
+                onChange={e => {
+                  setMusic(e.target.files?.[0] ?? null)
+                  setSaved(false)
+                }}
+              />
+            </label>
+
+            {audioUrl && (
+              <audio className="audio-player" controls src={audioUrl} />
+            )}
+          </section>
+
+          <button
+            className="create-button"
+            onClick={createGift}
+            disabled={!recipient.trim() || !message.trim()}
+          >
+            <span>✧</span> СОЗДАТЬ МОЙ ПОДАРОК
+          </button>
+
+          {saved && (
+            <div className="saved-message">
+              ✧ Подарок сохранён в этом браузере!
+              <span>Пока это локальная версия — публичная ссылка появится после подключения сервера.</span>
+            </div>
+          )}
+        </section>
+
+        <aside className="preview-panel">
+          <div className="preview-heading">
+            <span>LIVE PREVIEW</span>
+            <span className="preview-indicator">● LIVE</span>
+          </div>
+
+          <div className={`gift-preview mood-${mood} box-${style}`}>
+            <div className="preview-orbit orbit-one" />
+            <div className="preview-orbit orbit-two" />
+
+            <div className="preview-stars">✦　 ·　 ✧　 ·　 ✦</div>
+
+            <div className="preview-box">
+              <div className="preview-box-glow" />
+              <div className="preview-box-lid">
+                <span>{selectedMood.symbol}</span>
+              </div>
+              <div className="preview-box-body">
+                <span>✧</span>
+              </div>
+              <div className="preview-box-base" />
+            </div>
+
+            <div className="preview-mood">{selectedMood.name.toUpperCase()}</div>
+            <div className="preview-recipient">
+              {recipient.trim() ? `Для ${recipient.trim()}` : "Для особенного человека"}
+            </div>
+            <div className="preview-message">
+              {message.trim() || "Здесь появятся твои самые искренние слова..."}
+            </div>
+
+            <div className="preview-music">
+              <span>♫</span>
+              {music ? music.name : "Твоя мелодия ещё не выбрана"}
+            </div>
+
+            <div className="preview-footer">A LITTLE UNIVERSE OF FEELINGS</div>
+          </div>
+
+          <div className="preview-caption">
+            <span>ТВОЯ ШКАТУЛКА</span>
+            <strong>{selectedStyle.name}</strong>
+            <p>{selectedStyle.description}</p>
+          </div>
+
+          <div className="preview-note">
+            <span>✧</span>
+            <p>Представь, как получатель откроет эту шкатулку и услышит мелодию, которую ты выбрал специально для него.</p>
+          </div>
+        </aside>
+      </div>
+    </main>
+  )
+}
+
+
+// ========================================
+// MY GIFTS
+// ========================================
+
+type GiftRecord = {
+  id: string
+  recipient: string
+  message: string
+  mood: Mood
+  style: BoxStyle
+  musicName: string
+  createdAt: string
+}
+
+
+
+const AUDIO_DB_NAME = "music-box-audio"
+const AUDIO_STORE_NAME = "files"
+
+function openAudioDB(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(AUDIO_DB_NAME, 1)
+
+    request.onupgradeneeded = () => {
+      const db = request.result
+      if (!db.objectStoreNames.contains(AUDIO_STORE_NAME)) {
+        db.createObjectStore(AUDIO_STORE_NAME, { keyPath: "id" })
+      }
+    }
+
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
+  })
+}
+
+async function saveGiftAudio(id: string, file: Blob): Promise<void> {
+  const db = await openAudioDB()
+
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(AUDIO_STORE_NAME, "readwrite")
+    tx.objectStore(AUDIO_STORE_NAME).put({ id, blob: file })
+    tx.oncomplete = () => {
+      db.close()
+      resolve()
+    }
+    tx.onerror = () => {
+      db.close()
+      reject(tx.error)
+    }
+  })
+}
+
+async function getGiftAudio(id: string): Promise<Blob | null> {
+  const db = await openAudioDB()
+
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(AUDIO_STORE_NAME, "readonly")
+    const request = tx.objectStore(AUDIO_STORE_NAME).get(id)
+
+    request.onsuccess = () => {
+      const result = request.result
+      db.close()
+      resolve(result?.blob ?? null)
+    }
+    request.onerror = () => {
+      db.close()
+      reject(request.error)
+    }
+  })
+}
+
+async function deleteGiftAudio(id: string): Promise<void> {
+  const db = await openAudioDB()
+
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(AUDIO_STORE_NAME, "readwrite")
+    tx.objectStore(AUDIO_STORE_NAME).delete(id)
+    tx.oncomplete = () => {
+      db.close()
+      resolve()
+    }
+    tx.onerror = () => {
+      db.close()
+      reject(tx.error)
+    }
+  })
+}
+
+function readSavedGifts(): GiftRecord[] {
+  try {
+    const data = JSON.parse(localStorage.getItem("music-box-gifts") || "[]")
+    return Array.isArray(data) ? data : []
+  } catch {
+    return []
+  }
+}
+
+const moodNames: Record<Mood, string> = {
+  love: "Любовь",
+  nostalgia: "Ностальгия",
+  dream: "Мечтательность",
+  joy: "Радость"
+}
+
+function MyGifts({
+  onBack,
+  onOpen
+}: {
+  onBack: () => void
+  onOpen: (gift: GiftRecord) => void
+}) {
+  const [gifts, setGifts] = useState<GiftRecord[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("music-box-gifts") || "[]")
+    } catch {
+      return []
+    }
+  })
+
+  const deleteGift = (id: string) => {
+    if (!confirm("Удалить этот подарок?")) return
+
+    const updated = gifts.filter(gift => gift.id !== id)
+    localStorage.setItem("music-box-gifts", JSON.stringify(updated))
+    void deleteGiftAudio(id).catch(error => {
+      console.error("Не удалось удалить аудио:", error)
+    })
+    setGifts(updated)
+  }
+
+  return (
+    <main className="gallery">
+      <header className="creator-header">
+        <button className="back-button" onClick={onBack}>← Universe</button>
+        <div className="creator-brand">
+          <div className="creator-logo">✧ MUSIC BOX UNIVERSE</div>
+          <div className="creator-tagline">YOUR LITTLE UNIVERSE OF FEELINGS</div>
+        </div>
+        <button className="back-button" onClick={() => onBack()}>
+          Назад
+        </button>
+      </header>
+
+      <div className="gallery-content">
+        <div className="eyebrow">A COLLECTION OF MEMORIES</div>
+        <h1>My <span>Gifts</span></h1>
+        <p className="gallery-subtitle">
+          Каждая шкатулка хранит маленькую историю.
+        </p>
+
+        {gifts.length === 0 ? (
+          <div className="gallery-empty">
+            <div className="empty-symbol">✧</div>
+            <h2>Здесь пока тихо...</h2>
+            <p>Создай свою первую музыкальную шкатулку — и она появится здесь.</p>
+            <button className="create-button" onClick={() => onBack()}>
+              ВЕРНУТЬСЯ ВО ВСЕЛЕННУЮ
+            </button>
+          </div>
+        ) : (
+          <div className="gift-grid">
+            {gifts.map(gift => (
+              <article className={`gift-card mood-${gift.mood}`} key={gift.id}>
+                <div className={`gift-card-art box-${gift.style}`}>
+                  <span>✧</span>
+                  <small>{moodNames[gift.mood] || "Особенное настроение"}</small>
+                </div>
+
+                <div className="gift-card-content">
+                  <div className="gift-card-label">ПОДАРОК ДЛЯ</div>
+                  <h2>{gift.recipient}</h2>
+                  <p>{gift.message}</p>
+
+                  {gift.musicName && (
+                    <div className="gift-card-music">♫ {gift.musicName}</div>
+                  )}
+
+                  <div className="gift-card-actions">
+                    <button onClick={() => onOpen(gift)}>
+                      ✧ ОТКРЫТЬ ПОДАРОК
+                    </button>
+                    <button
+                      className="delete-gift"
+                      title="Удалить подарок"
+                      onClick={() => deleteGift(gift.id)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </div>
+    </main>
+  )
+}
+
+// ========================================
+// GIFT OPENING EXPERIENCE
+// ========================================
+
+function GiftExperience({
+  gift,
+  onBack
+}: {
+  gift: GiftRecord
+  onBack: () => void
+}) {
+  const [opened, setOpened] = useState(false)
+  const [audioUrl, setAudioUrl] = useState("")
+
+  useEffect(() => {
+    let cancelled = false
+    let url = ""
+
+    setAudioUrl("")
+
+    if (opened && gift.musicName) {
+      getGiftAudio(gift.id)
+        .then(blob => {
+          if (!blob || cancelled) return
+
+          url = URL.createObjectURL(blob)
+          setAudioUrl(url)
+        })
+        .catch(error => {
+          console.error("Не удалось загрузить музыку подарка:", error)
+        })
+    }
+
+    return () => {
+      cancelled = true
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [opened, gift.id, gift.musicName])
+
+  return (
+    <main className={`gift-experience mood-${gift.mood} ${opened ? "is-opened" : ""}`}>
+      <button className="experience-back" onClick={onBack}>
+        ← МОИ ПОДАРКИ
+      </button>
+
+      <div className="experience-stars">✦　　·　　✧　　·　　✦</div>
+
+      <div className="experience-content">
+        <div className="experience-eyebrow">
+          A LITTLE UNIVERSE OF FEELINGS
+        </div>
+
+        <h1>{opened ? `Для ${gift.recipient}` : "Для тебя..."}</h1>
+
+        <p className="experience-intro">
+          {opened ? "Один маленький мир. Одно большое чувство." : "Кто-то приготовил для тебя нечто особенное."}
+        </p>
+
+        <button
+          className="opening-box"
+          onClick={() => setOpened(value => !value)}
+          aria-label={opened ? "Закрыть шкатулку" : "Открыть шкатулку"}
+        >
+          <span className="opening-glow" />
+          <span className="opening-light">✧</span>
+          <span className="opening-lid">
+            <span>{gift.mood === "love" ? "♡" : gift.mood === "dream" ? "☾" : "✧"}</span>
+          </span>
+          <span className="opening-body">
+            <span className="opening-emblem">✧</span>
+          </span>
+          <span className="opening-base" />
+        </button>
+
+        <button
+          className="open-gift-action"
+          onClick={() => setOpened(value => !value)}
+        >
+          {opened ? "ЗАКРЫТЬ ШКАТУЛКУ" : "ОТКРЫТЬ ШКАТУЛКУ"}
+        </button>
+
+        <div className={`gift-reveal ${opened ? "visible" : ""}`}>
+          <div className="reveal-divider">✧ ───────── ✧</div>
+          <div className="reveal-mood">{moodNames[gift.mood] || "Особенное настроение"}</div>
+          <p className="reveal-message">{gift.message}</p>
+
+          {gift.musicName && (
+            <div className="reveal-music">
+              <span>♫</span>
+              <div>
+                <small>МЕЛОДИЯ ЭТОГО ПОДАРКА</small>
+                <p>{gift.musicName}</p>
+                {audioUrl && (
+                  <audio
+                    className="audio-player"
+                    controls
+                    autoPlay
+                    src={audioUrl}
+                  />
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="reveal-signature">
+            С теплом и самыми добрыми чувствами ✧
+          </div>
+        </div>
+      </div>
+
+      <div className="experience-footer">MUSIC BOX UNIVERSE · WE GIVE FEELINGS</div>
+    </main>
+  )
+}
+
+
+// ========================================
+// MAIN APPLICATION
+// ========================================
+
+export default function App() {
+  const [mode, setMode] = useState<"universe" | "creator" | "gallery" | "gift">("universe")
+  const [selectedBox, setSelectedBox] = useState<number | null>(null)
+  const [openedBox, setOpenedBox] = useState<number | null>(null)
+  const [selectedGift, setSelectedGift] = useState<GiftRecord | null>(null)
+  const [isMobile] = useState(
+    () => window.matchMedia('(pointer: coarse)').matches
+  )
+  const touchMove = useRef<TouchMoveInput>({ x: 0, y: 0 })
+  const touchLook = useRef<TouchLookInput>({ x: 0, y: 0 })
+
+  useEffect(() => {
+    if (selectedBox !== null && openedBox !== null && selectedBox !== openedBox) {
+      setOpenedBox(null)
+    }
+  }, [selectedBox, openedBox])
+
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (isMobile || mode !== "universe" || e.code !== "KeyE" || e.repeat || selectedBox === null) return
+      e.preventDefault()
+      setOpenedBox(current => current === selectedBox ? null : selectedBox)
+    }
+
+    window.addEventListener("keydown", handleKey)
+    return () => window.removeEventListener("keydown", handleKey)
+  }, [selectedBox, mode, isMobile])
+
+  if (mode === "creator") {
+    return <GiftCreator onBack={() => setMode("universe")} />
+  }
+
+  if (mode === "gallery") {
+    return (
+      <MyGifts
+        onBack={() => setMode("universe")}
+        onOpen={gift => {
+          setSelectedGift(gift)
+          setMode("gift")
+        }}
+      />
+    )
+  }
+
+  if (mode === "gift" && selectedGift) {
+    return <GiftExperience gift={selectedGift} onBack={() => setMode("gallery")} />
+  }
+
+  return (
+    <main className="universe">
+      <header className="interface">
+        <div className="logo">✧ MUSIC BOX UNIVERSE</div>
+        <div className="subtitle">A universe of feelings</div>
+
+        <button className="open-creator-button" onClick={() => setMode("creator")}>
+          ✧ CREATE A GIFT
+        </button>
+
+        <button className="open-gallery-button" onClick={() => setMode("gallery")}>
+          ♡ MY GIFTS ({readSavedGifts().length})
+        </button>
+      </header>
+
+      <div className="hint">
+        {isMobile
+          ? "ДВИГАЙТЕСЬ И ИССЛЕДУЙТЕ МИР"
+          : "WASD — перемещение | SHIFT — бег | E — взаимодействие"}
+      </div>
+
+      <div className={`crosshair ${
+        selectedBox !== null ? "active" : ""
+      } ${
+        openedBox !== null ? "opened" : ""
+      }`} />
+
+      <Canvas
+        shadows
+        camera={{ position: [0, 1.7, 4], fov: 75 }}
+        gl={{ antialias: true }}
+      >
+        <Room selectedBox={selectedBox} openedBox={openedBox} />
+        <PlayerControls
+          touchMove={touchMove}
+          touchLook={touchLook}
+          isMobile={isMobile}
+        />
+        <BoxInteraction setSelectedBox={setSelectedBox} />
+        <PointerLockControls enabled={!isMobile} />
+      </Canvas>
+
+      {isMobile && (
+        <MobileControls
+          touchMove={touchMove}
+          touchLook={touchLook}
+        />
+      )}
+
+      {isMobile && selectedBox !== null && (
+        <button
+          className="mobile-open-button"
+          onClick={() => {
+            setOpenedBox(current =>
+              current === selectedBox ? null : selectedBox
+            )
+          }}
+        >
+          {openedBox === selectedBox
+            ? "ЗАКРЫТЬ ШКАТУЛКУ"
+            : "ОТКРЫТЬ ШКАТУЛКУ"}
+        </button>
+      )}
+    </main>
+  )
+}
