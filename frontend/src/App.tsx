@@ -1298,6 +1298,42 @@ export default function App() {
   const [selectedBox, setSelectedBox] = useState<number | null>(null)
   const [openedBox, setOpenedBox] = useState<number | null>(null)
   const [selectedGift, setSelectedGift] = useState<GiftRecord | null>(null)
+  const [giftCount, setGiftCount] = useState(() => readSavedGifts().length)
+
+useEffect(() => {
+  if (mode !== "universe") return
+
+  let cancelled = false
+
+  const loadGiftCount = async () => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/my/gifts`)
+
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+
+      const serverGifts: GiftRecord[] = await response.json()
+      const localGifts = readSavedGifts()
+      const serverIds = new Set(serverGifts.map(gift => gift.id))
+      const localOnly = localGifts.filter(gift => !serverIds.has(gift.id))
+
+      if (!cancelled) {
+        setGiftCount(serverGifts.length + localOnly.length)
+      }
+    } catch (error) {
+      console.error("Не удалось обновить счётчик подарков:", error)
+
+      if (!cancelled) {
+        setGiftCount(readSavedGifts().length)
+      }
+    }
+  }
+
+  void loadGiftCount()
+
+  return () => {
+    cancelled = true
+  }
+}, [mode])
   const [publicGift, setPublicGift] = useState<GiftRecord | null>(null)
   const [publicGiftStatus, setPublicGiftStatus] = useState<
     "idle" | "loading" | "error"
@@ -1439,7 +1475,7 @@ export default function App() {
         </button>
 
         <button className="open-gallery-button" onClick={() => setMode("gallery")}>
-          ♡ MY GIFTS ({readSavedGifts().length})
+          ♡ MY GIFTS ({giftCount})
         </button>
       </header>
 
