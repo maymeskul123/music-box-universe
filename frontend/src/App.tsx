@@ -10,6 +10,8 @@ import {
 import * as THREE from 'three'
 import './App.css'
 
+const API_BASE_URL = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "")
+
 // ========================================
 // PLAYER CONTROLS
 // ========================================
@@ -548,6 +550,7 @@ function GiftCreator({ onBack }: { onBack: () => void }) {
   const [music, setMusic] = useState<File | null>(null)
   const [audioUrl, setAudioUrl] = useState("")
   const [saved, setSaved] = useState(false)
+  const [saving, setSaving] = useState(false)
 
   const selectedMood = moods.find(item => item.id === mood)!
   const selectedStyle = boxStyles.find(item => item.id === style)!
@@ -565,24 +568,65 @@ function GiftCreator({ onBack }: { onBack: () => void }) {
   }, [music])
 
   const createGift = async () => {
-    const gift = {
-      id: crypto.randomUUID(),
-      recipient: recipient.trim(),
-      message: message.trim(),
-      mood,
-      style,
-      musicName: music?.name ?? "",
-      createdAt: new Date().toISOString()
-    }
+    setSaving(true)
 
     try {
+      const response = await fetch(`${API_BASE_URL}/api/gifts`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          recipient: recipient.trim(),
+          message: message.trim(),
+          mood,
+          style,
+          musicName: music?.name ?? "",
+        }),
+      })
+
+      if (!response.ok) {
+        const errorText = await response.text()
+        throw new Error(`Ошибка сервера (${response.status}): ${errorText}`)
+      }
+
+      const result: {
+        gift: GiftRecord
+        token: string
+        publicUrl: string
+      } = await response.json()
+
+      const gift: GiftRecord = {
+        ...result.gift,
+        publicToken: result.token,
+      }
+
       if (music) {
+        const formData = new FormData()
+        formData.append("audio", music)
+
+        const uploadResponse = await fetch(
+          `${API_BASE_URL}/api/gifts/${encodeURIComponent(gift.id)}/audio`,
+          {
+            method: "POST",
+            body: formData,
+          }
+        )
+
+        if (!uploadResponse.ok) {
+          const errorText = await uploadResponse.text()
+          throw new Error(
+            `Подарок создан, но загрузка музыки не удалась (${uploadResponse.status}): ${errorText}`
+          )
+        }
+
+        gift.audioUrl = `${API_BASE_URL}/api/gifts/${encodeURIComponent(result.token)}/audio`
+
+        // Локальная копия остаётся резервным вариантом.
         await saveGiftAudio(gift.id, music)
       }
 
-      const existing = JSON.parse(
-        localStorage.getItem("music-box-gifts") || "[]"
-      )
+      const existing = readSavedGifts()
 
       localStorage.setItem(
         "music-box-gifts",
@@ -590,8 +634,15 @@ function GiftCreator({ onBack }: { onBack: () => void }) {
       )
 
       setSaved(true)
-    } catch {
-      alert("Не удалось сохранить подарок в браузере.")
+    } catch (error) {
+      console.error("Не удалось создать подарок:", error)
+      alert(
+        error instanceof Error
+          ? error.message
+          : "Не удалось создать подарок."
+      )
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -733,9 +784,9 @@ function GiftCreator({ onBack }: { onBack: () => void }) {
           <button
             className="create-button"
             onClick={createGift}
-            disabled={!recipient.trim() || !message.trim()}
+            disabled={!recipient.trim() || !message.trim() || saving}
           >
-            <span>✧</span> СОЗДАТЬ МОЙ ПОДАРОК
+            <span>✧</span> {saving ? "СОХРАНЕНИЕ..." : "СОЗДАТЬ МОЙ ПОДАРОК"}
           </button>
 
           {saved && (
@@ -814,6 +865,8 @@ type GiftRecord = {
   style: BoxStyle
   musicName: string
   createdAt: string
+  publicToken?: string
+  audioUrl?: string
 }
 
 
@@ -913,22 +966,96 @@ function MyGifts({
   onBack: () => void
   onOpen: (gift: GiftRecord) => void
 }) {
-  const [gifts, setGifts] = useState<GiftRecord[]>(() => {
-    try {
-      return JSON.parse(localStorage.getItem("music-box-gifts") || "[]")
-    } catch {
-      return []
+  const [gifts, setGifts] = useState<GiftRecord[]>(readSavedGifts)
+  const [serverGiftIds, setServerGiftIds] = useState<string[]>([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState("")
+
+  useEffect(() => {
+    let cancelled = false
+
+    const loadGifts = async () => {
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/my/gifts`)
+
+        if (!response.ok) {
+          throw new Error(`Ошибка загрузки подарков: ${response.status}`)
+        }
+
+        const serverGifts: GiftRecord[] = await response.json()
+
+        if (cancelled) return
+
+        const localGifts = readSavedGifts()
+        const localById = new Map(
+          localGifts.map(gift => [gift.id, gift])
+        )
+
+        const normalizedServerGifts = serverGifts.map(gift => ({
+          ...gift,
+          musicName: gift.musicName ?? "",
+          ...(
+            localById.has(gift.id)
+              ? { publicToken: localById.get(gift.id)?.publicToken }
+              : {}
+          )
+        }))
+
+        const serverIds = new Set(
+          normalizedServerGifts.map(gift => gift.id)
+        )
+
+        const localOnlyGifts = localGifts.filter(
+          gift => !serverIds.has(gift.id)
+        )
+
+        setGifts([...normalizedServerGifts, ...localOnlyGifts])
+        setServerGiftIds([...serverIds])
+        setLoadError("")
+      } catch (error) {
+        console.error("Не удалось загрузить подарки:", error)
+
+        if (!cancelled) {
+          setLoadError("Не удалось загрузить подарки с сервера. Показаны локальные записи.")
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false)
+        }
+      }
     }
-  })
+
+    void loadGifts()
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const copyGiftLink = async (gift: GiftRecord) => {
+    if (!gift.publicToken) return
+
+    const url = `${window.location.origin}/gift/${gift.publicToken}`
+
+    try {
+      await navigator.clipboard.writeText(url)
+      alert("Публичная ссылка скопирована!")
+    } catch {
+      window.prompt("Скопируй ссылку на подарок:", url)
+    }
+  }
 
   const deleteGift = (id: string) => {
-    if (!confirm("Удалить этот подарок?")) return
+    if (serverGiftIds.includes(id)) return
+    if (!confirm("Удалить этот локальный подарок?")) return
 
     const updated = gifts.filter(gift => gift.id !== id)
     localStorage.setItem("music-box-gifts", JSON.stringify(updated))
+
     void deleteGiftAudio(id).catch(error => {
       console.error("Не удалось удалить аудио:", error)
     })
+
     setGifts(updated)
   }
 
@@ -940,7 +1067,7 @@ function MyGifts({
           <div className="creator-logo">✧ MUSIC BOX UNIVERSE</div>
           <div className="creator-tagline">YOUR LITTLE UNIVERSE OF FEELINGS</div>
         </div>
-        <button className="back-button" onClick={() => onBack()}>
+        <button className="back-button" onClick={onBack}>
           Назад
         </button>
       </header>
@@ -952,12 +1079,20 @@ function MyGifts({
           Каждая шкатулка хранит маленькую историю.
         </p>
 
+        {loading && (
+          <p className="gallery-status">Синхронизация с сервером...</p>
+        )}
+
+        {loadError && (
+          <p className="gallery-status">{loadError}</p>
+        )}
+
         {gifts.length === 0 ? (
           <div className="gallery-empty">
             <div className="empty-symbol">✧</div>
             <h2>Здесь пока тихо...</h2>
             <p>Создай свою первую музыкальную шкатулку — и она появится здесь.</p>
-            <button className="create-button" onClick={() => onBack()}>
+            <button className="create-button" onClick={onBack}>
               ВЕРНУТЬСЯ ВО ВСЕЛЕННУЮ
             </button>
           </div>
@@ -983,13 +1118,26 @@ function MyGifts({
                     <button onClick={() => onOpen(gift)}>
                       ✧ ОТКРЫТЬ ПОДАРОК
                     </button>
-                    <button
-                      className="delete-gift"
-                      title="Удалить подарок"
-                      onClick={() => deleteGift(gift.id)}
-                    >
-                      ×
-                    </button>
+
+                    {gift.publicToken && (
+                      <button
+                        className="share-gift"
+                        title="Скопировать публичную ссылку"
+                        onClick={() => void copyGiftLink(gift)}
+                      >
+                        ↗ ССЫЛКА
+                      </button>
+                    )}
+
+                    {!serverGiftIds.includes(gift.id) && (
+                      <button
+                        className="delete-gift"
+                        title="Удалить локальный подарок"
+                        onClick={() => deleteGift(gift.id)}
+                      >
+                        ×
+                      </button>
+                    )}
                   </div>
                 </div>
               </article>
@@ -1007,10 +1155,12 @@ function MyGifts({
 
 function GiftExperience({
   gift,
-  onBack
+  onBack,
+  backLabel = "← МОИ ПОДАРКИ"
 }: {
   gift: GiftRecord
   onBack: () => void
+  backLabel?: string
 }) {
   const [opened, setOpened] = useState(false)
   const [audioUrl, setAudioUrl] = useState("")
@@ -1022,28 +1172,32 @@ function GiftExperience({
     setAudioUrl("")
 
     if (opened && gift.musicName) {
-      getGiftAudio(gift.id)
-        .then(blob => {
-          if (!blob || cancelled) return
+      if (gift.audioUrl) {
+        setAudioUrl(gift.audioUrl)
+      } else {
+        getGiftAudio(gift.id)
+          .then(blob => {
+            if (!blob || cancelled) return
 
-          url = URL.createObjectURL(blob)
-          setAudioUrl(url)
-        })
-        .catch(error => {
-          console.error("Не удалось загрузить музыку подарка:", error)
-        })
+            url = URL.createObjectURL(blob)
+            setAudioUrl(url)
+          })
+          .catch(error => {
+            console.error("Не удалось загрузить музыку подарка:", error)
+          })
+      }
     }
 
     return () => {
       cancelled = true
       if (url) URL.revokeObjectURL(url)
     }
-  }, [opened, gift.id, gift.musicName])
+  }, [opened, gift.id, gift.musicName, gift.audioUrl])
 
   return (
     <main className={`gift-experience mood-${gift.mood} ${opened ? "is-opened" : ""}`}>
       <button className="experience-back" onClick={onBack}>
-        ← МОИ ПОДАРКИ
+        {backLabel}
       </button>
 
       <div className="experience-stars">✦　　·　　✧　　·　　✦</div>
@@ -1126,11 +1280,56 @@ export default function App() {
   const [selectedBox, setSelectedBox] = useState<number | null>(null)
   const [openedBox, setOpenedBox] = useState<number | null>(null)
   const [selectedGift, setSelectedGift] = useState<GiftRecord | null>(null)
+  const [publicGift, setPublicGift] = useState<GiftRecord | null>(null)
+  const [publicGiftStatus, setPublicGiftStatus] = useState<
+    "idle" | "loading" | "error"
+  >("idle")
   const [isMobile] = useState(
     () => window.matchMedia('(pointer: coarse)').matches
   )
   const touchMove = useRef<TouchMoveInput>({ x: 0, y: 0 })
   const touchLook = useRef<TouchLookInput>({ x: 0, y: 0 })
+
+  useEffect(() => {
+    const match = window.location.pathname.match(/^\/gift\/([^/]+)\/?$/)
+    if (!match) return
+
+    const token = match[1]
+    let cancelled = false
+
+    const loadPublicGift = async () => {
+      setPublicGiftStatus("loading")
+
+      try {
+        const response = await fetch(
+          `${API_BASE_URL}/api/gifts/${encodeURIComponent(token)}`
+        )
+
+        if (!response.ok) {
+          throw new Error(`Подарок не найден: ${response.status}`)
+        }
+
+        const gift: GiftRecord = await response.json()
+
+        if (!cancelled) {
+          setPublicGift({
+            ...gift,
+            musicName: gift.musicName ?? ""
+          })
+          setPublicGiftStatus("idle")
+        }
+      } catch (error) {
+        console.error("Не удалось загрузить публичный подарок:", error)
+        if (!cancelled) setPublicGiftStatus("error")
+      }
+    }
+
+    void loadPublicGift()
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     if (selectedBox !== null && openedBox !== null && selectedBox !== openedBox) {
@@ -1148,6 +1347,48 @@ export default function App() {
     window.addEventListener("keydown", handleKey)
     return () => window.removeEventListener("keydown", handleKey)
   }, [selectedBox, mode, isMobile])
+
+  if (publicGiftStatus === "loading") {
+    return (
+      <main className="public-gift-status">
+        <div className="experience-eyebrow">MUSIC BOX UNIVERSE</div>
+        <h1>Открываем подарок...</h1>
+        <p>Кто-то приготовил для тебя нечто особенное.</p>
+      </main>
+    )
+  }
+
+  if (publicGiftStatus === "error") {
+    return (
+      <main className="public-gift-status">
+        <div className="experience-eyebrow">MUSIC BOX UNIVERSE</div>
+        <h1>Подарок не найден</h1>
+        <p>Возможно, ссылка неверна или подарок больше недоступен.</p>
+        <button
+          className="open-gift-action"
+          onClick={() => {
+            window.history.replaceState({}, "", "/")
+            setPublicGiftStatus("idle")
+          }}
+        >
+          ВЕРНУТЬСЯ ВО ВСЕЛЕННУЮ
+        </button>
+      </main>
+    )
+  }
+
+  if (publicGift) {
+    return (
+      <GiftExperience
+        gift={publicGift}
+        backLabel="← ВО ВСЕЛЕННУЮ"
+        onBack={() => {
+          window.history.replaceState({}, "", "/")
+          setPublicGift(null)
+        }}
+      />
+    )
+  }
 
   if (mode === "creator") {
     return <GiftCreator onBack={() => setMode("universe")} />
