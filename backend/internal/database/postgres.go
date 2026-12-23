@@ -43,14 +43,37 @@ func Connect(cfg config.Config) (*sql.DB, error) {
 }
 
 func Ping(db *sql.DB) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
+	var lastErr error
 
-	if err := db.PingContext(ctx); err != nil {
-		return fmt.Errorf("postgres ping failed: %w", err)
+	for attempt := 1; attempt <= 5; attempt++ {
+		ctx, cancel := context.WithTimeout(
+			context.Background(),
+			15*time.Second,
+		)
+
+		err := db.PingContext(ctx)
+		cancel()
+
+		if err == nil {
+			return nil
+		}
+
+		lastErr = err
+		fmt.Printf(
+			"PostgreSQL connection attempt %d/5 failed: %v\n",
+			attempt,
+			err,
+		)
+
+		if attempt < 5 {
+			time.Sleep(5 * time.Second)
+		}
 	}
 
-	return nil
+	return fmt.Errorf(
+		"postgres ping failed after 5 attempts: %w",
+		lastErr,
+	)
 }
 
 func parsePort(port string) uint16 {
