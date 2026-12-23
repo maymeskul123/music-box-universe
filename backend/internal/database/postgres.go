@@ -13,16 +13,25 @@ import (
 )
 
 func Connect(cfg config.Config) (*sql.DB, error) {
-	connConfig, err := pgx.ParseConfig("sslmode=" + cfg.DBSSLMode)
+	var connConfig *pgx.ConnConfig
+	var err error
+
+	if cfg.DatabaseURL != "" {
+		connConfig, err = pgx.ParseConfig(cfg.DatabaseURL)
+	} else {
+		connConfig, err = pgx.ParseConfig("sslmode=" + cfg.DBSSLMode)
+		if err == nil {
+			connConfig.Host = cfg.DBHost
+			connConfig.Port = parsePort(cfg.DBPort)
+			connConfig.Database = cfg.DBName
+			connConfig.User = cfg.DBUser
+			connConfig.Password = cfg.DBPassword
+		}
+	}
+
 	if err != nil {
 		return nil, fmt.Errorf("parse database config: %w", err)
 	}
-
-	connConfig.Host = cfg.DBHost
-	connConfig.Port = parsePort(cfg.DBPort)
-	connConfig.Database = cfg.DBName
-	connConfig.User = cfg.DBUser
-	connConfig.Password = cfg.DBPassword
 
 	db := stdlib.OpenDB(*connConfig)
 

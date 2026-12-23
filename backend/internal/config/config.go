@@ -6,6 +6,7 @@ import (
 )
 
 type Config struct {
+	DatabaseURL      string
 	DBHost           string
 	DBPort           string
 	DBName           string
@@ -22,6 +23,7 @@ type Config struct {
 
 func Load() (Config, error) {
 	cfg := Config{
+		DatabaseURL:      os.Getenv("DATABASE_URL"),
 		DBHost:           getEnv("DB_HOST", "localhost"),
 		DBPort:           getEnv("DB_PORT", "5432"),
 		DBName:           os.Getenv("POSTGRES_DB"),
@@ -36,7 +38,7 @@ func Load() (Config, error) {
 		DBSSLMode:        getEnv("DB_SSLMODE", "disable"),
 	}
 
-	if cfg.DBName == "" || cfg.DBUser == "" || cfg.DBPassword == "" {
+	if cfg.DatabaseURL == "" && (cfg.DBName == "" || cfg.DBUser == "" || cfg.DBPassword == "") {
 		return Config{}, fmt.Errorf("database environment variables are required")
 	}
 
