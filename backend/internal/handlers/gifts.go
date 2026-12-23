@@ -53,7 +53,57 @@ type CreateGiftResponse struct {
 
 func (h *GiftHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/gifts", h.Create)
+	mux.HandleFunc("GET /api/my/gifts", h.ListMine)
 	mux.HandleFunc("GET /api/gifts/{token}", h.GetPublic)
+}
+
+// ListMine returns gifts belonging to the current development user.
+func (h *GiftHandler) ListMine(w http.ResponseWriter, r *http.Request) {
+	rows, err := h.db.QueryContext(
+		r.Context(),
+		`SELECT id, recipient, message, mood, style,
+		        COALESCE(music_name, ''), created_at
+		 FROM gifts
+		 WHERE user_id = $1
+		 ORDER BY created_at DESC`,
+		h.userID,
+	)
+	if err != nil {
+		log.Printf("Gift list retrieval error: %v", err)
+		writeError(w, http.StatusInternalServerError, "could not retrieve gifts")
+		return
+	}
+	defer rows.Close()
+
+	gifts := make([]GiftResponse, 0)
+
+	for rows.Next() {
+		var gift GiftResponse
+
+		if err := rows.Scan(
+			&gift.ID,
+			&gift.Recipient,
+			&gift.Message,
+			&gift.Mood,
+			&gift.Style,
+			&gift.MusicName,
+			&gift.CreatedAt,
+		); err != nil {
+			log.Printf("Gift list scan error: %v", err)
+			writeError(w, http.StatusInternalServerError, "could not retrieve gifts")
+			return
+		}
+
+		gifts = append(gifts, gift)
+	}
+
+	if err := rows.Err(); err != nil {
+		log.Printf("Gift list iteration error: %v", err)
+		writeError(w, http.StatusInternalServerError, "could not retrieve gifts")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, gifts)
 }
 
 func (h *GiftHandler) Create(w http.ResponseWriter, r *http.Request) {
