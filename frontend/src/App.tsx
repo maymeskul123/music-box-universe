@@ -1647,6 +1647,7 @@ export default function App() {
   const [authStatus, setAuthStatus] = useState<"checking" | "authenticated" | "unauthenticated">(
     isPublicGiftRoute ? "authenticated" : "checking"
   )
+  const [showOwnerLogin, setShowOwnerLogin] = useState(false)
   const [loginPassword, setLoginPassword] = useState("")
   const [loginError, setLoginError] = useState("")
   const [loginLoading, setLoginLoading] = useState(false)
@@ -1828,7 +1829,7 @@ useEffect(() => {
     )
   }
 
-  if (!isPublicGiftRoute && authStatus === "checking") {
+  if (!isPublicGiftRoute && showOwnerLogin && authStatus === "checking") {
     return (
       <main className="owner-auth-page">
         <div className="owner-auth-card">
@@ -1840,7 +1841,7 @@ useEffect(() => {
     )
   }
 
-  if (!isPublicGiftRoute && authStatus === "unauthenticated") {
+  if (!isPublicGiftRoute && showOwnerLogin && authStatus === "unauthenticated") {
     return (
       <main className="owner-auth-page">
         <form
@@ -1869,6 +1870,7 @@ useEffect(() => {
               if (!result.authenticated) throw new Error("Authentication failed")
               setLoginPassword("")
               setAuthStatus("authenticated")
+              setShowOwnerLogin(false)
             } catch (error) {
               console.error("Ошибка входа:", error)
               setLoginError("Не удалось выполнить вход. Проверьте соединение и попробуйте снова.")
@@ -1896,16 +1898,23 @@ useEffect(() => {
           <button className="owner-auth-button" type="submit" disabled={loginLoading || !loginPassword}>
             {loginLoading ? "ВХОД..." : "ВОЙТИ В КОМНАТУ"}
           </button>
+          <button
+            className="owner-auth-button"
+            type="button"
+            onClick={() => setShowOwnerLogin(false)}
+          >
+            ВЕРНУТЬСЯ В ГОСТЕВУЮ КОМНАТУ
+          </button>
         </form>
       </main>
     )
   }
 
-  if (mode === "creator") {
+  if (mode === "creator" && authStatus === "authenticated") {
     return <GiftCreator onBack={() => setMode("universe")} />
   }
 
-  if (mode === "gallery") {
+  if (mode === "gallery" && authStatus === "authenticated") {
     return (
       <MyGifts
         onBack={() => setMode("universe")}
@@ -1927,13 +1936,21 @@ useEffect(() => {
         <div className="logo">✧ MUSIC BOX UNIVERSE</div>
         <div className="subtitle">A universe of feelings</div>
 
-        <button className="open-creator-button" onClick={() => setMode("creator")}>
-          ✧ CREATE A GIFT
-        </button>
+        {authStatus === "authenticated" ? (
+          <>
+            <button className="open-creator-button" onClick={() => setMode("creator")}>
+              ✧ CREATE A GIFT
+            </button>
 
-        <button className="open-gallery-button" onClick={() => setMode("gallery")}>
-          ♡ MY GIFTS ({giftCount})
-        </button>
+            <button className="open-gallery-button" onClick={() => setMode("gallery")}>
+              ♡ MY GIFTS ({giftCount})
+            </button>
+          </>
+        ) : (
+          <button className="open-gallery-button" onClick={() => setShowOwnerLogin(true)}>
+            OWNER LOGIN
+          </button>
+        )}
       </header>
 
       <div className="hint">
