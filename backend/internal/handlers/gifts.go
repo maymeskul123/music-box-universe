@@ -57,6 +57,7 @@ type CreateGiftResponse struct {
 func (h *GiftHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/gifts", h.Create)
 	mux.HandleFunc("GET /api/my/gifts", h.ListMine)
+	mux.HandleFunc("GET /api/my/gifts/{id}/audio", h.GetMyAudio)
 	mux.HandleFunc("GET /api/gifts/{token}", h.GetPublic)
 	mux.HandleFunc("POST /api/gifts/{id}/audio", h.UploadAudio)
 	mux.HandleFunc("GET /api/gifts/{token}/audio", h.GetPublicAudio)
@@ -67,7 +68,8 @@ func (h *GiftHandler) ListMine(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.db.QueryContext(
 		r.Context(),
 		`SELECT id, recipient, message, mood, style,
-		        COALESCE(music_name, ''), created_at
+		        COALESCE(music_name, ''), created_at,
+		        COALESCE(audio_object_key, '')
 		 FROM gifts
 		 WHERE user_id = $1
 		 ORDER BY created_at DESC`,
@@ -84,6 +86,7 @@ func (h *GiftHandler) ListMine(w http.ResponseWriter, r *http.Request) {
 
 	for rows.Next() {
 		var gift GiftResponse
+		var audioKey string
 
 		if err := rows.Scan(
 			&gift.ID,
@@ -93,10 +96,15 @@ func (h *GiftHandler) ListMine(w http.ResponseWriter, r *http.Request) {
 			&gift.Style,
 			&gift.MusicName,
 			&gift.CreatedAt,
+			&audioKey,
 		); err != nil {
 			log.Printf("Gift list scan error: %v", err)
 			writeError(w, http.StatusInternalServerError, "could not retrieve gifts")
 			return
+		}
+
+		if audioKey != "" {
+			gift.AudioURL = "/api/my/gifts/" + gift.ID + "/audio"
 		}
 
 		gifts = append(gifts, gift)

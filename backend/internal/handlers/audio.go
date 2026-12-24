@@ -164,6 +164,94 @@ func (h *GiftHandler) UploadAudio(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *GiftHandler) GetMyAudio(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	var key string
+	err := h.db.QueryRowContext(
+		r.Context(),
+		`SELECT COALESCE(audio_object_key, '')
+		 FROM gifts
+		 WHERE id = $1 AND user_id = $2`,
+		id,
+		h.userID,
+	).Scan(&key)
+
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && key == "") {
+		writeError(w, http.StatusNotFound, "audio not found")
+		return
+	}
+	if err != nil {
+		log.Printf("Owner audio lookup error: %v", err)
+		writeError(w, http.StatusInternalServerError, "could not retrieve audio")
+		return
+	}
+
+	size, contentType, err := h.audioStore.Head(r.Context(), key)
+	if err != nil {
+		log.Printf("Owner audio metadata error: %v", err)
+		writeError(w, http.StatusBadGateway, "could not retrieve audio")
+		return
+	}
+
+	if size <= 0 {
+		writeError(w, http.StatusNotFound, "audio not found")
+		return
+	}
+
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("Accept-Ranges", "bytes")
+
+	rangeHeader := r.Header.Get("Range")
+
+	if rangeHeader == "" {
+		body, _, err := h.audioStore.Get(r.Context(), key)
+		if err != nil {
+			log.Printf("Owner audio download error: %v", err)
+			writeError(w, http.StatusBadGateway, "could not retrieve audio")
+			return
+		}
+		defer body.Close()
+
+		w.Header().Set("Content-Length", fmt.Sprintf("%d", size))
+		w.WriteHeader(http.StatusOK)
+
+		if _, err := io.Copy(w, body); err != nil {
+			log.Printf("Owner audio stream error: %v", err)
+		}
+		return
+	}
+
+	start, end, err := parseByteRange(rangeHeader, size)
+	if err != nil {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+		writeError(w, http.StatusRequestedRangeNotSatisfiable, "requested range is not satisfiable")
+		return
+	}
+
+	byteRange := fmt.Sprintf("bytes=%d-%d", start, end)
+
+	body, _, err := h.audioStore.GetRange(r.Context(), key, byteRange)
+	if err != nil {
+		log.Printf("Owner audio range download error: %v", err)
+		writeError(w, http.StatusBadGateway, "could not retrieve audio range")
+		return
+	}
+	defer body.Close()
+
+	length := end - start + 1
+
+	w.Header().Set("Content-Length", fmt.Sprintf("%d", length))
+	w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
+	w.WriteHeader(http.StatusPartialContent)
+
+	if _, err := io.CopyN(w, body, length); err != nil {
+		log.Printf("Owner audio range stream error: %v", err)
+	}
+}
+
 func (h *GiftHandler) GetPublicAudio(w http.ResponseWriter, r *http.Request) {
 	token := r.PathValue("token")
 

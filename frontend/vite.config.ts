@@ -11,7 +11,7 @@ export default defineConfig({
     allowedHosts: ['dev.local'],
     proxy: {
       '/api': {
-        target: 'https://music-box-api-6ebd.onrender.com',
+        target: 'http://localhost:8080',
         changeOrigin: true,
       },
     },

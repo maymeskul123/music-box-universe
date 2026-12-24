@@ -1129,7 +1129,10 @@ function MyGifts({
           musicName: gift.musicName ?? "",
           ...(
             localById.has(gift.id)
-              ? { publicToken: localById.get(gift.id)?.publicToken }
+              ? {
+                  publicToken: localById.get(gift.id)?.publicToken,
+                  audioUrl: gift.audioUrl ?? localById.get(gift.id)?.audioUrl,
+                }
               : {}
           )
         }))
@@ -1389,22 +1392,34 @@ function GiftExperience({
 }) {
   const [opened, setOpened] = useState(false)
   const [audioUrl, setAudioUrl] = useState("")
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [volume, setVolume] = useState(0.7)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [duration, setDuration] = useState(0)
+  const audioRef = useRef<HTMLAudioElement>(null)
+  const fallbackAttempted = useRef(false)
+  const localAudioUrlRef = useRef("")
+  const audioGenerationRef = useRef(0)
 
   useEffect(() => {
     let cancelled = false
-    let url = ""
+    ++audioGenerationRef.current
 
+    fallbackAttempted.current = false
     setAudioUrl("")
 
     if (opened && gift.musicName) {
       if (gift.audioUrl) {
         setAudioUrl(gift.audioUrl)
       } else {
+        fallbackAttempted.current = true
+
         getGiftAudio(gift.id)
           .then(blob => {
             if (!blob || cancelled) return
 
-            url = URL.createObjectURL(blob)
+            const url = URL.createObjectURL(blob)
+            localAudioUrlRef.current = url
             setAudioUrl(url)
           })
           .catch(error => {
@@ -1415,9 +1430,38 @@ function GiftExperience({
 
     return () => {
       cancelled = true
-      if (url) URL.revokeObjectURL(url)
+      audioGenerationRef.current++
+
+      if (localAudioUrlRef.current) {
+        URL.revokeObjectURL(localAudioUrlRef.current)
+        localAudioUrlRef.current = ""
+      }
     }
   }, [opened, gift.id, gift.musicName, gift.audioUrl])
+
+  const handleAudioError = async () => {
+    if (fallbackAttempted.current) {
+      console.error("Не удалось воспроизвести музыку подарка.")
+      return
+    }
+
+    fallbackAttempted.current = true
+    const generation = audioGenerationRef.current
+
+    try {
+      const blob = await getGiftAudio(gift.id)
+      if (generation !== audioGenerationRef.current || !blob) {
+        console.error("Локальная копия музыки подарка не найдена.")
+        return
+      }
+
+      const localUrl = URL.createObjectURL(blob)
+      localAudioUrlRef.current = localUrl
+      setAudioUrl(localUrl)
+    } catch (error) {
+      console.error("Не удалось загрузить резервную копию музыки:", error)
+    }
+  }
 
   return (
     <main className={`gift-experience mood-${gift.mood} ${opened ? "is-opened" : ""}`}>
@@ -1473,12 +1517,103 @@ function GiftExperience({
                 <small>МЕЛОДИЯ ЭТОГО ПОДАРКА</small>
                 <p>{gift.musicName}</p>
                 {audioUrl && (
-                  <audio
-                    className="audio-player"
-                    controls
-                    autoPlay
-                    src={audioUrl}
-                  />
+                  <div className="custom-audio-player">
+                    <audio
+                      ref={audioRef}
+                      src={audioUrl}
+                      autoPlay
+                      onError={handleAudioError}
+                      onPlay={() => setIsPlaying(true)}
+                      onPause={() => setIsPlaying(false)}
+                      onLoadedMetadata={() => {
+                        const audio = audioRef.current
+                        if (audio) {
+                          setDuration(Number.isFinite(audio.duration) ? audio.duration : 0)
+                          setCurrentTime(audio.currentTime)
+                        }
+                      }}
+                      onDurationChange={() => {
+                        const audio = audioRef.current
+                        if (audio) setDuration(Number.isFinite(audio.duration) ? audio.duration : 0)
+                      }}
+                      onTimeUpdate={() => {
+                        const audio = audioRef.current
+                        if (audio) setCurrentTime(audio.currentTime)
+                      }}
+                      onEnded={() => {
+                        setIsPlaying(false)
+                        setCurrentTime(0)
+                      }}
+                      onVolumeChange={() => {
+                        if (audioRef.current) setVolume(audioRef.current.volume)
+                      }}
+                    />
+
+                    <button
+                      className={`custom-audio-play ${isPlaying ? "is-playing" : ""}`}
+                      onClick={() => {
+                        const audio = audioRef.current
+                        if (!audio) return
+                        if (audio.paused) {
+                          void audio.play().catch(error =>
+                            console.error("Не удалось воспроизвести музыку:", error)
+                          )
+                        } else {
+                          audio.pause()
+                        }
+                      }}
+                      aria-label={isPlaying ? "Пауза" : "Воспроизвести"}
+                    >
+                      {isPlaying ? "Ⅱ" : "▶"}
+                    </button>
+
+                    <div className="custom-audio-info">
+                      <span className={`custom-audio-note ${isPlaying ? "is-playing" : ""}`}>♫</span>
+                      <span>{isPlaying ? "СЕЙЧАС ИГРАЕТ" : "МЕЛОДИЯ ПОДАРКА"}</span>
+                    </div>
+
+                    <div className="custom-audio-timeline">
+                      <span>
+                        {Math.floor(currentTime / 60)}:{String(Math.floor(currentTime % 60)).padStart(2, "0")}
+                      </span>
+                      <input
+                        type="range"
+                        min="0"
+                        max={duration || 0}
+                        step="0.1"
+                        value={Math.min(currentTime, duration || 0)}
+                        disabled={!duration}
+                        aria-label="Позиция воспроизведения"
+                        onChange={event => {
+                          const nextTime = Number(event.target.value)
+                          if (audioRef.current) {
+                            audioRef.current.currentTime = nextTime
+                            setCurrentTime(nextTime)
+                          }
+                        }}
+                      />
+                      <span>
+                        {Math.floor(duration / 60)}:{String(Math.floor(duration % 60)).padStart(2, "0")}
+                      </span>
+                    </div>
+
+                    <label className="custom-audio-volume">
+                      <span>♪</span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.01"
+                        value={volume}
+                        aria-label="Громкость"
+                        onChange={event => {
+                          const nextVolume = Number(event.target.value)
+                          setVolume(nextVolume)
+                          if (audioRef.current) audioRef.current.volume = nextVolume
+                        }}
+                      />
+                    </label>
+                  </div>
                 )}
               </div>
             </div>
