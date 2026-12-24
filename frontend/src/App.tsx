@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import {
   PointerLockControls,
@@ -988,6 +988,121 @@ function MyGifts({
   const [serverGiftIds, setServerGiftIds] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState("")
+  const [searchQuery, setSearchQuery] = useState("")
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest")
+  const [currentPage, setCurrentPage] = useState(1)
+  const [pageSize, setPageSize] = useState(9)
+  const [displayCheckError, setDisplayCheckError] = useState("")
+  const gridRef = useRef<HTMLDivElement>(null)
+
+  const filteredGifts = gifts
+    .filter(gift => {
+      const query = searchQuery.trim().toLocaleLowerCase()
+      if (!query) return true
+
+      return (
+        (gift.recipient ?? "").toLocaleLowerCase().includes(query) ||
+        (gift.message ?? "").toLocaleLowerCase().includes(query)
+      )
+    })
+    .sort((a, b) => {
+      const dateA = new Date(a.createdAt).getTime() || 0
+      const dateB = new Date(b.createdAt).getTime() || 0
+      return sortOrder === "newest" ? dateB - dateA : dateA - dateB
+    })
+
+  const totalPages = Math.max(1, Math.ceil(filteredGifts.length / pageSize))
+  const safeCurrentPage = Math.min(currentPage, totalPages)
+  const currentPageGifts = filteredGifts.slice(
+    (safeCurrentPage - 1) * pageSize,
+    safeCurrentPage * pageSize
+  )
+
+  const pageNumbers = Array.from(
+    { length: totalPages },
+    (_, index) => index + 1
+  ).filter(page =>
+    page === 1 ||
+    page === totalPages ||
+    Math.abs(page - safeCurrentPage) <= 2
+  )
+
+  useEffect(() => {
+    if (loading) return
+
+    const grid = gridRef.current
+    const gallery = grid?.closest(".gallery")
+    if (!grid || !gallery) return
+
+    const updatePageSize = () => {
+      const cards = Array.from(
+        grid.querySelectorAll<HTMLElement>(".gift-card")
+      )
+
+      if (!cards.length) return
+
+      const gridStyle = window.getComputedStyle(grid)
+      const columns = gridStyle.gridTemplateColumns
+        .split(" ")
+        .filter(Boolean).length
+
+      const rowGap = parseFloat(gridStyle.rowGap) || 0
+      const maxCardHeight = Math.max(
+        ...cards.map(card => card.getBoundingClientRect().height)
+      )
+
+      const gridTop = grid.getBoundingClientRect().top
+      const galleryTop = gallery.getBoundingClientRect().top
+      const availableHeight =
+        gallery.clientHeight - (gridTop - galleryTop) - 190
+
+      const rows = Math.max(
+        1,
+        Math.floor((availableHeight + rowGap) / (maxCardHeight + rowGap))
+      )
+
+      const nextPageSize = Math.max(1, columns * rows)
+
+      setPageSize(previous =>
+        previous === nextPageSize ? previous : nextPageSize
+      )
+    }
+
+    updatePageSize()
+
+    const observer = new ResizeObserver(updatePageSize)
+    observer.observe(gallery)
+    observer.observe(grid)
+
+    window.addEventListener("resize", updatePageSize)
+
+    return () => {
+      observer.disconnect()
+      window.removeEventListener("resize", updatePageSize)
+    }
+  }, [loading, gifts.length, searchQuery, sortOrder])
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages)
+    }
+  }, [currentPage, totalPages])
+
+  useEffect(() => {
+    if (loading) return
+
+    const actualCount =
+      gridRef.current?.querySelectorAll(".gift-card").length ?? 0
+    const expectedCount = currentPageGifts.length
+
+    if (actualCount !== expectedCount) {
+      const error = `Проверка галереи: ожидалось ${expectedCount} карточек, отображается ${actualCount}.`
+      console.error(error)
+      setDisplayCheckError(previous => previous === error ? previous : error)
+    } else {
+      setDisplayCheckError(previous => previous === "" ? previous : "")
+    }
+  }, [currentPageGifts, loading])
 
   useEffect(() => {
     let cancelled = false
@@ -1115,52 +1230,144 @@ function MyGifts({
             </button>
           </div>
         ) : (
-          <div className="gift-grid">
-            {gifts.map(gift => (
-              <article className={`gift-card mood-${gift.mood}`} key={gift.id}>
-                <div className={`gift-card-art box-${gift.style}`}>
-                  <span>✧</span>
-                  <small>{moodNames[gift.mood] || "Особенное настроение"}</small>
+          <>
+            {gifts.length > 0 && (
+              <div className="gallery-toolbar">
+                <input
+                  className="gallery-search"
+                  type="search"
+                  value={searchQuery}
+                  onChange={event => {
+                    setSearchQuery(event.target.value)
+                    setCurrentPage(1)
+                  }}
+                  placeholder="Поиск по получателю или сообщению..."
+                  aria-label="Поиск подарков"
+                />
+
+                <select
+                  className="gallery-sort"
+                  value={sortOrder}
+                  onChange={event => {
+                    setSortOrder(event.target.value as "newest" | "oldest")
+                    setCurrentPage(1)
+                  }}
+                  aria-label="Сортировка подарков"
+                >
+                  <option value="newest">Сначала новые</option>
+                  <option value="oldest">Сначала старые</option>
+                </select>
+
+                <div className="gallery-results">
+                  Найдено: {filteredGifts.length} из {gifts.length}
+                </div>
+              </div>
+            )}
+
+            {filteredGifts.length === 0 && gifts.length > 0 ? (
+              <div className="gallery-empty">
+                <h2>Ничего не найдено</h2>
+                <p>Попробуй изменить поисковый запрос.</p>
+              </div>
+            ) : (
+              <>
+                <div className="gift-grid" ref={gridRef}>
+                  {currentPageGifts.map(gift => (
+                    <article className={`gift-card mood-${gift.mood}`} key={gift.id}>
+                      <div className={`gift-card-art box-${gift.style}`}>
+                        <span>✧</span>
+                        <small>{moodNames[gift.mood] || "Особенное настроение"}</small>
+                      </div>
+
+                      <div className="gift-card-content">
+                        <div className="gift-card-label">ПОДАРОК ДЛЯ</div>
+                        <h2>{gift.recipient}</h2>
+                        <p>{gift.message}</p>
+
+                        {gift.musicName && (
+                          <div className="gift-card-music">♫ {gift.musicName}</div>
+                        )}
+
+                        <div className="gift-card-actions">
+                          <button onClick={() => onOpen(gift)}>
+                            ✧ ОТКРЫТЬ ПОДАРОК
+                          </button>
+
+                          {gift.publicToken && (
+                            <button
+                              className="share-gift"
+                              title="Скопировать публичную ссылку"
+                              onClick={() => void copyGiftLink(gift)}
+                            >
+                              ↗ ССЫЛКА
+                            </button>
+                          )}
+
+                          {!serverGiftIds.includes(gift.id) && (
+                            <button
+                              className="delete-gift"
+                              title="Удалить локальный подарок"
+                              onClick={() => deleteGift(gift.id)}
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  ))}
                 </div>
 
-                <div className="gift-card-content">
-                  <div className="gift-card-label">ПОДАРОК ДЛЯ</div>
-                  <h2>{gift.recipient}</h2>
-                  <p>{gift.message}</p>
+                {displayCheckError && (
+                  <p className="gallery-status" role="alert">
+                    {displayCheckError}
+                  </p>
+                )}
 
-                  {gift.musicName && (
-                    <div className="gift-card-music">♫ {gift.musicName}</div>
-                  )}
-
-                  <div className="gift-card-actions">
-                    <button onClick={() => onOpen(gift)}>
-                      ✧ ОТКРЫТЬ ПОДАРОК
+                {totalPages > 1 && (
+                  <nav className="gallery-pagination" aria-label="Страницы подарков">
+                    <button
+                      className="gallery-page-button"
+                      disabled={safeCurrentPage === 1}
+                      onClick={() => setCurrentPage(page => Math.max(1, page - 1))}
+                    >
+                      ← Назад
                     </button>
 
-                    {gift.publicToken && (
-                      <button
-                        className="share-gift"
-                        title="Скопировать публичную ссылку"
-                        onClick={() => void copyGiftLink(gift)}
-                      >
-                        ↗ ССЫЛКА
-                      </button>
-                    )}
+                    {pageNumbers.map((page, index) => (
+                      <Fragment key={page}>
+                        {index > 0 && page - pageNumbers[index - 1] > 1 && (
+                          <span className="gallery-page-dots" key={`dots-${page}`}>…</span>
+                        )}
+                        <button
+                          key={page}
+                          className={`gallery-page-button ${page === safeCurrentPage ? "active" : ""}`}
+                          aria-current={page === safeCurrentPage ? "page" : undefined}
+                          onClick={() => setCurrentPage(page)}
+                        >
+                          {page}
+                        </button>
+                      </Fragment>
+                    ))}
 
-                    {!serverGiftIds.includes(gift.id) && (
-                      <button
-                        className="delete-gift"
-                        title="Удалить локальный подарок"
-                        onClick={() => deleteGift(gift.id)}
-                      >
-                        ×
-                      </button>
-                    )}
-                  </div>
+                    <button
+                      className="gallery-page-button"
+                      disabled={safeCurrentPage === totalPages}
+                      onClick={() => setCurrentPage(page => Math.min(totalPages, page + 1))}
+                    >
+                      Далее →
+                    </button>
+                  </nav>
+                )}
+
+                <div className="gallery-page-info">
+                  Страница {safeCurrentPage} из {totalPages}
+                  {" · "}
+                  Показано {currentPageGifts.length} из {filteredGifts.length}
                 </div>
-              </article>
-            ))}
-          </div>
+              </>
+            )}
+          </>
         )}
       </div>
     </main>
