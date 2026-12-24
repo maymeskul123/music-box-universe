@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/maymeskul123/music-box-universe/backend/internal/auth"
 	"github.com/maymeskul123/music-box-universe/backend/internal/config"
 	"github.com/maymeskul123/music-box-universe/backend/internal/database"
 	"github.com/maymeskul123/music-box-universe/backend/internal/handlers"
@@ -72,8 +73,15 @@ func main() {
 		writeHealth(w, http.StatusOK, response)
 	})
 
+	ownerAuth := auth.NewManager(
+		cfg.OwnerPassword,
+		cfg.OwnerSessionSecret,
+		os.Getenv("COOKIE_SECURE") != "false",
+	)
+	ownerAuth.Register(mux)
+
 	giftHandler := handlers.NewGiftHandler(db, cfg.DevUserID, b2Store)
-	giftHandler.Register(mux)
+	giftHandler.Register(mux, ownerAuth.Require)
 
 	port := os.Getenv("PORT")
 	if port == "" {

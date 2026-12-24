@@ -2581,3 +2581,107 @@ html, body, #root {
   min-width: 0;
   box-sizing: border-box;
 }
+
+
+/* OWNER PASSWORD GATE */
+.owner-auth-page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  color: #f0dfc5;
+  font-family: Georgia, serif;
+  background: radial-gradient(ellipse at 50% 40%, #65434e, #282432 65%, #11131d);
+}
+
+.owner-auth-card {
+  width: min(100%, 390px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 38px 32px;
+  border: 1px solid rgba(235, 202, 153, .28);
+  background: rgba(17, 19, 29, .55);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, .25);
+  text-align: center;
+}
+
+.owner-auth-card .experience-eyebrow {
+  margin-bottom: 14px;
+}
+
+.owner-auth-card h1 {
+  margin: 8px 0 12px;
+  color: #f0dfc5;
+  font-size: clamp(25px, 6vw, 34px);
+  font-weight: normal;
+  line-height: 1.2;
+}
+
+.owner-auth-card p {
+  margin: 0 0 26px;
+  color: #c6b5aa;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.owner-auth-label {
+  margin-bottom: 9px;
+  color: #e9c68d;
+  font: 10px Arial, sans-serif;
+  letter-spacing: 2px;
+  text-align: left;
+}
+
+.owner-auth-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 14px 13px;
+  border: 1px solid rgba(235, 202, 153, .4);
+  outline: none;
+  background: rgba(255, 255, 255, .06);
+  color: #f0dfc5;
+  font: 15px Georgia, serif;
+}
+
+.owner-auth-input:focus {
+  border-color: #d9b779;
+}
+
+.owner-auth-input::placeholder {
+  color: #9e918d;
+}
+
+.owner-auth-button {
+  margin-top: 18px;
+  padding: 15px 18px;
+  border: 1px solid rgba(235, 202, 153, .6);
+  background: rgba(217, 183, 121, .13);
+  color: #f0d5ad;
+  font: 11px Georgia, serif;
+  letter-spacing: 2px;
+  cursor: pointer;
+}
+
+.owner-auth-button:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.owner-auth-error {
+  margin-top: 12px;
+  color: #f0a49b;
+  font: 13px Arial, sans-serif;
+  line-height: 1.5;
+  text-align: left;
+}
+
+@media (max-width: 480px) {
+  .owner-auth-card {
+    padding: 32px 22px;
+  }
+}

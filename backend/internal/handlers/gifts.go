@@ -54,12 +54,18 @@ type CreateGiftResponse struct {
 	PublicURL string       `json:"publicUrl"`
 }
 
-func (h *GiftHandler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("POST /api/gifts", h.Create)
-	mux.HandleFunc("GET /api/my/gifts", h.ListMine)
-	mux.HandleFunc("GET /api/my/gifts/{id}/audio", h.GetMyAudio)
+func (h *GiftHandler) Register(
+	mux *http.ServeMux,
+	protect func(http.Handler) http.Handler,
+) {
+	// Owner-only routes.
+	mux.Handle("POST /api/gifts", protect(http.HandlerFunc(h.Create)))
+	mux.Handle("GET /api/my/gifts", protect(http.HandlerFunc(h.ListMine)))
+	mux.Handle("GET /api/my/gifts/{id}/audio", protect(http.HandlerFunc(h.GetMyAudio)))
+	mux.Handle("POST /api/gifts/{id}/audio", protect(http.HandlerFunc(h.UploadAudio)))
+
+	// Public gift links remain accessible without authentication.
 	mux.HandleFunc("GET /api/gifts/{token}", h.GetPublic)
-	mux.HandleFunc("POST /api/gifts/{id}/audio", h.UploadAudio)
 	mux.HandleFunc("GET /api/gifts/{token}/audio", h.GetPublicAudio)
 }
 

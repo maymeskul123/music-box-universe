@@ -1109,7 +1109,9 @@ function MyGifts({
 
     const loadGifts = async () => {
       try {
-        const response = await fetch(`${API_BASE_URL}/api/my/gifts`)
+        const response = await fetch(`${API_BASE_URL}/api/my/gifts`, {
+        credentials: "include",
+      })
 
         if (!response.ok) {
           throw new Error(`Ошибка загрузки подарков: ${response.status}`)
@@ -1641,9 +1643,46 @@ export default function App() {
   const [openedBox, setOpenedBox] = useState<number | null>(null)
   const [selectedGift, setSelectedGift] = useState<GiftRecord | null>(null)
   const [giftCount, setGiftCount] = useState(() => readSavedGifts().length)
+  const isPublicGiftRoute = /^\/gift\/[^/]+\/?$/.test(window.location.pathname)
+  const [authStatus, setAuthStatus] = useState<"checking" | "authenticated" | "unauthenticated">(
+    isPublicGiftRoute ? "authenticated" : "checking"
+  )
+  const [loginPassword, setLoginPassword] = useState("")
+  const [loginError, setLoginError] = useState("")
+  const [loginLoading, setLoginLoading] = useState(false)
+
+  useEffect(() => {
+    if (isPublicGiftRoute) return
+
+    let cancelled = false
+
+    const checkSession = async () => {
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/auth/session`, {
+          credentials: "include",
+        })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const result: { authenticated: boolean } = await response.json()
+        if (!cancelled) {
+          setAuthStatus(result.authenticated ? "authenticated" : "unauthenticated")
+        }
+      } catch (error) {
+        console.error("Не удалось проверить сессию:", error)
+        if (!cancelled) {
+          setAuthStatus("unauthenticated")
+          setLoginError("Не удалось связаться с сервером. Проверьте подключение и попробуйте войти ещё раз.")
+        }
+      }
+    }
+
+    void checkSession()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
 useEffect(() => {
-  if (mode !== "universe") return
+  if (authStatus !== "authenticated" || mode !== "universe") return
 
   let cancelled = false
 
@@ -1675,7 +1714,7 @@ useEffect(() => {
   return () => {
     cancelled = true
   }
-}, [mode])
+}, [mode, authStatus])
   const [publicGift, setPublicGift] = useState<GiftRecord | null>(null)
   const [publicGiftStatus, setPublicGiftStatus] = useState<
     "idle" | "loading" | "error"
@@ -1786,6 +1825,79 @@ useEffect(() => {
           setPublicGift(null)
         }}
       />
+    )
+  }
+
+  if (!isPublicGiftRoute && authStatus === "checking") {
+    return (
+      <main className="owner-auth-page">
+        <div className="owner-auth-card">
+          <div className="experience-eyebrow">MUSIC BOX UNIVERSE</div>
+          <h1>Проверяем доступ...</h1>
+          <p>Подготавливаем вашу музыкальную комнату.</p>
+        </div>
+      </main>
+    )
+  }
+
+  if (!isPublicGiftRoute && authStatus === "unauthenticated") {
+    return (
+      <main className="owner-auth-page">
+        <form
+          className="owner-auth-card"
+          onSubmit={async (event) => {
+            event.preventDefault()
+            if (loginLoading) return
+            setLoginLoading(true)
+            setLoginError("")
+
+            try {
+              const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                credentials: "include",
+                body: JSON.stringify({ password: loginPassword }),
+              })
+
+              if (response.status === 401) {
+                setLoginError("Неверный пароль.")
+                return
+              }
+              if (!response.ok) throw new Error(`HTTP ${response.status}`)
+
+              const result: { authenticated: boolean } = await response.json()
+              if (!result.authenticated) throw new Error("Authentication failed")
+              setLoginPassword("")
+              setAuthStatus("authenticated")
+            } catch (error) {
+              console.error("Ошибка входа:", error)
+              setLoginError("Не удалось выполнить вход. Проверьте соединение и попробуйте снова.")
+            } finally {
+              setLoginLoading(false)
+            }
+          }}
+        >
+          <div className="experience-eyebrow">MUSIC BOX UNIVERSE</div>
+          <h1>Ваша музыкальная комната</h1>
+          <p>Введите пароль владельца, чтобы войти в свою вселенную.</p>
+          <label className="owner-auth-label" htmlFor="owner-password">ПАРОЛЬ ВЛАДЕЛЬЦА</label>
+          <input
+            id="owner-password"
+            className="owner-auth-input"
+            type="password"
+            autoComplete="current-password"
+            value={loginPassword}
+            onChange={(event) => setLoginPassword(event.target.value)}
+            placeholder="Введите пароль"
+            required
+            autoFocus
+          />
+          {loginError && <div className="owner-auth-error" role="alert">{loginError}</div>}
+          <button className="owner-auth-button" type="submit" disabled={loginLoading || !loginPassword}>
+            {loginLoading ? "ВХОД..." : "ВОЙТИ В КОМНАТУ"}
+          </button>
+        </form>
+      </main>
     )
   }
 
