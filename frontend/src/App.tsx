@@ -1575,7 +1575,10 @@ useEffect(() => {
         if (!cancelled) {
           setPublicGift({
             ...gift,
-            musicName: gift.musicName ?? ""
+            musicName: gift.musicName ?? "",
+            audioUrl: gift.audioUrl
+              ? new URL(gift.audioUrl, `${API_BASE_URL}/`).toString()
+              : undefined,
           })
           setPublicGiftStatus("idle")
         }
