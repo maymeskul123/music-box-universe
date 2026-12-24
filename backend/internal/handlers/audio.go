@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const maxAudioSize = 30 << 20
+const maxAudioSize = 40 << 20
 
 func parseByteRange(value string, size int64) (int64, int64, error) {
 	if size <= 0 || !strings.HasPrefix(value, "bytes=") {
@@ -90,7 +90,7 @@ func (h *GiftHandler) UploadAudio(w http.ResponseWriter, r *http.Request) {
 	defer file.Close()
 
 	if header.Size <= 0 || header.Size > maxAudioSize {
-		writeError(w, http.StatusBadRequest, "audio file must be between 1 byte and 30 MiB")
+		writeError(w, http.StatusBadRequest, "audio file must be between 1 byte and 40 MiB")
 		return
 	}
 
