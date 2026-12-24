@@ -1751,7 +1751,7 @@ useEffect(() => {
             ...gift,
             musicName: gift.musicName ?? "",
             audioUrl: gift.audioUrl
-              ? new URL(gift.audioUrl, `${API_BASE_URL}/`).toString()
+              ? new URL(gift.audioUrl, window.location.origin).toString()
               : undefined,
           })
           setPublicGiftStatus("idle")
