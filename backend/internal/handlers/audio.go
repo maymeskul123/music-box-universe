@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const maxAudioSize = 20 << 20
+const maxAudioSize = 30 << 20
 
 func parseByteRange(value string, size int64) (int64, int64, error) {
 	if size <= 0 || !strings.HasPrefix(value, "bytes=") {
@@ -72,7 +72,7 @@ type AudioStore interface {
 func (h *GiftHandler) UploadAudio(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxAudioSize+(1<<20))
+	r.Body = http.MaxBytesReader(w, r.Body, maxAudioSize+(2<<20))
 
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid or oversized audio upload")
@@ -90,7 +90,7 @@ func (h *GiftHandler) UploadAudio(w http.ResponseWriter, r *http.Request) {
 	defer file.Close()
 
 	if header.Size <= 0 || header.Size > maxAudioSize {
-		writeError(w, http.StatusBadRequest, "audio file must be between 1 byte and 20 MB")
+		writeError(w, http.StatusBadRequest, "audio file must be between 1 byte and 30 MiB")
 		return
 	}
 
