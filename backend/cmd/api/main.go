@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -22,6 +23,11 @@ type HealthResponse struct {
 }
 
 func main() {
+	proxySecret := os.Getenv("INTERNAL_PROXY_SECRET")
+	if proxySecret == "" {
+		log.Fatal("INTERNAL_PROXY_SECRET is required")
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatal(err)
@@ -92,7 +98,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:              addr,
-		Handler:           corsMiddleware(mux),
+		Handler:           requireProxySecret(proxySecret, corsMiddleware(mux)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -130,6 +136,22 @@ func corsMiddleware(next http.Handler) http.Handler {
 			}
 
 			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+func requireProxySecret(secret string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		provided := r.Header.Get("X-Internal-Proxy-Secret")
+
+		if subtle.ConstantTimeCompare(
+			[]byte(provided),
+			[]byte(secret),
+		) != 1 {
+			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
 
